@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>مخزون المحل</title>
+<meta name="claude:search" content="تطبيق ويب لإدارة مخزون المحلات الصغيرة بين المحل والمستودع. يمسح الباركود بكاميرا الهاتف، ويسجل المبيعات، وينبه عند نقص البضاعة. رأس المال بالدولار وسعر البيع بالليرة مع حساب الربح حسب سعر الصرف. يشبه برامج نقاط البيع وإدارة المخزون.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--tx:#1d1d1b;--mut:#6b6a66;--ac:#0f6e56;--acx:#fff;--bd:#e2e0d8;--ok:#0f6e56;--bad:#b3261e;--warn:#8a5a00;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#171716;--card:#222220;--tx:#f0efe9;--mut:#a09f98;--ac:#3fb593;--acx:#0b1f19;--bd:#383835;--ok:#3fb593;--bad:#f2867f;--warn:#e0b050;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#171716;--card:#222220;--tx:#f0efe9;--mut:#a09f98;--ac:#3fb593;--acx:#0b1f19;--bd:#383835;--ok:#3fb593;--bad:#f2867f;--warn:#e0b050;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;max-width:640px;margin-inline:auto}
+main{padding:14px 14px 90px}
+h2{font-size:18px;margin:0 0 10px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px;margin-bottom:10px}
+.row{display:flex;gap:8px;align-items:center}
+.sp{justify-content:space-between}
+input,select{width:100%;padding:10px;border:1px solid var(--bd);border-radius:10px;background:var(--bg);color:var(--tx);font:inherit}
+label{display:block;font-size:13px;color:var(--mut);margin:8px 0 3px}
+button,.btn{font:inherit;border:1px solid var(--bd);background:var(--card);color:var(--tx);padding:10px 14px;border-radius:10px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:4px;margin:0;font-size:16px;text-align:center;flex-shrink:0;text-decoration:none}
+button.p,.btn.p{background:var(--ac);color:var(--acx);border-color:var(--ac);font-weight:600}
+button.w,.btn.w{width:100%}
+.mut{color:var(--mut);font-size:13px}
+.b{display:inline-block;font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid currentColor;margin-inline-end:4px}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--bd);padding-bottom:env(safe-area-inset-bottom,0px);max-width:640px;margin-inline:auto;z-index:5}
+nav button{flex:1;border:0;border-radius:0;background:none;padding:12px 4px;font-size:13px;color:var(--mut)}
+nav button.on{color:var(--ac);font-weight:700}
+#scan{display:none;position:fixed;inset:0;background:var(--bg);z-index:20;flex-direction:column;padding:16px;gap:10px;overflow:auto}
+#reader{width:100%;max-width:480px;margin:0 auto}
+.q button{padding:4px 12px}
+</style>
+</head>
+<body>
+<main id="m"></main>
+<nav id="nav"></nav>
+<div id="scan"><div id="reader"></div><div id="scanmsg" class="mut" style="text-align:center"></div><div class="g2"><label class="btn p">📸 التقاط صورة<input id="sfCam" type="file" accept="image/*" capture="environment" style="display:none" onchange="fileScan(this)"></label><label class="btn">🖼️ رفع صورة<input id="sfFile" type="file" accept="image/*" style="display:none" onchange="fileScan(this)"></label></div><div id="rd2" style="position:absolute;left:-9999px;width:320px;height:320px"></div><button class="w" onclick="stopScan()">إغلاق</button></div>
+<script src="https://cdn.jsdelivr.net/npm/zxing-wasm@3.1.8/dist/iife/reader/index.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const f=n=>Math.round(n).toLocaleString('en-US');
+const KEY='inv-v1';
+let S={rate:150,products:[],sales:[],transfers:[],meta:{authRequired:false,backupCount:0,lastBackupAt:null}};
+let tab='sell',cart=[],edit=null,msg='',tr={id:'',dir:'ws',q:1},loaded=false,needAuth=false,netErr='',busy=false,lastSync=0,invQ='',invFilter='all',expScope='warehouse',expLow=false;
+const f2=n=>Number(n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+function exportUrl(fmt){return `/api/inventory/export?scope=${encodeURIComponent(expScope)}&format=${encodeURIComponent(fmt)}${expLow?'&onlyLow=1':''}`}
+function updateExportLinks(){const a=$('#expCsv'),b=$('#expPrint');if(a)a.href=exportUrl('csv');if(b)b.href=exportUrl('print')}
+function invCardsHtml(){
+  const q=invQ.trim().toLowerCase();
+  const list=S.products.filter(p=>{
+    if(invFilter==='low'&&!(p.s<=p.min))return false;
+    if(invFilter==='wh'&&!(p.w>0))return false;
+    if(q&&!p.name.toLowerCase().includes(q)&&!p.barcode.toLowerCase().includes(q))return false;
+    return true;
+  });
+  return list.map(p=>{const cr=p.cost*S.rate,low=p.s<=p.min,loss=p.price<cr;return `<div class="card" onclick="editP(${p.id})"><div class="row sp"><b>${esc(p.name)}</b><span class="mut">${esc(p.barcode)}</span></div>
+  <div class="mut">المحل: <b>${p.s}</b> · المستودع: <b>${p.w}</b> · التكلفة ${f(cr)} ل.س · البيع ${f(p.price)} ل.س</div>
+  <div>${low?`<span class="b warn">نقص${p.w>0?' — حوّل من المستودع':''}</span>`:''}${loss?`<span class="b bad">بيع بخسارة</span>`:`<span class="b ok">ربح ${f(p.price-cr)} ل.س</span>`}</div></div>`}).join('')||'<div class="mut">لا توجد منتجات مطابقة</div>';
+}
+function setInvQuery(v){invQ=v;const el=$('#invList');if(el)el.innerHTML=invCardsHtml()}
+function setInvFilter(flt){invFilter=flt;render()}
+const prod=id=>S.products.find(p=>p.id===id);
+const find=b=>S.products.find(p=>p.barcode===String(b).trim());
+const tabs=[['sell','🛒 بيع'],['inv','📦 المخزون'],['tr','🔄 تحويل'],['rep','📊 تقارير']];
+
+async function api(url,opts={}){
+  const cfg={credentials:'same-origin',...opts};
+  if(cfg.body!==undefined&&typeof cfg.body!=='string'){
+    cfg.headers={'Content-Type':'application/json',...(cfg.headers||{})};
+    cfg.body=JSON.stringify(cfg.body);
+  }
+  const res=await fetch(url,cfg);
+  let data={};
+  try{data=await res.json()}catch(e){}
+  if(res.status===401&&url!=='/api/auth'){
+    needAuth=true;loaded=true;busy=false;render();
+    throw new Error(data.error||'يجب تسجيل الدخول');
+  }
+  if(!res.ok)throw new Error(data.error||'فشل الاتصال بالسيرفر');
+  return data;
+}
+async function loadState(silent){
+  if(location.protocol==='file:'){
+    loaded=true;netErr='افتح التطبيق عبر رابط السيرفر (http:// أو https://) وليس كملف محلي ليتصل بقاعدة البيانات';render();return;
+  }
+  try{
+    const data=await api('/api/state');
+    S=data;needAuth=false;loaded=true;netErr='';lastSync=Date.now();
+    cart=cart.filter(c=>prod(c.id));
+    render();
+  }catch(e){
+    loaded=true;
+    if(!silent&&!needAuth)netErr=e.message;
+    render();
+  }
+}
+async function refreshQuiet(){
+  if(busy||needAuth||edit||location.protocol==='file:')return;
+  if(Date.now()-lastSync<3000)return;
+  try{
+    const data=await api('/api/state');
+    S=data;netErr='';lastSync=Date.now();
+    cart=cart.filter(c=>prod(c.id));
+    render();
+  }catch(e){}
+}
+async function doLogin(){
+  const pin=($('#pin')?$('#pin').value:'').trim();
+  if(!pin||busy){msg='أدخل رمز الدخول';render();return}
+  busy=true;msg='';render();
+  try{
+    await api('/api/auth',{method:'POST',body:{pin}});
+    needAuth=false;msg='';await loadState(false);
+  }catch(e){
+    msg=e.message;render();
+  }finally{busy=false;render()}
+}
+async function doLogout(){
+  try{await api('/api/logout',{method:'POST'})}catch(e){}
+  needAuth=true;msg='';cart=[];edit=null;render();
+}
+function legacyData(){
+  try{
+    const r=localStorage.getItem(KEY);if(!r)return [];
+    const o=JSON.parse(r);
+    return Array.isArray(o.products)?o.products:[];
+  }catch(e){return []}
+}
+async function importLegacy(){
+  const list=legacyData();if(!list.length||busy)return;
+  busy=true;msg='';render();
+  try{
+    const r=await api('/api/import',{method:'POST',body:{products:list}});
+    S=r.state;localStorage.removeItem(KEY);
+    msg='تم استيراد '+r.added+' منتج (وتخطي '+r.skipped+' مكرر) ✓';
+  }catch(e){msg=e.message}finally{busy=false;render()}
+}
+async function backupNow(){
+  if(busy)return;busy=true;msg='';render();
+  try{
+    const r=await api('/api/backup',{method:'POST'});
+    S.meta=r.meta;msg='تم حفظ نسخة احتياطية على السيرفر ✓';
+  }catch(e){msg=e.message}finally{busy=false;render()}
+}
+
+let sc=null,last=0,fcb=null,h5File=null,bdInst=null,bdTried=false,zwState=window.ZXingWASM?'ZW':'noZW';
+if(window.ZXingWASM&&ZXingWASM.prepareZXingModule){
+  try{ZXingWASM.prepareZXingModule({overrides:{locateFile:(p,pr)=>p.endsWith('.wasm')?'https://cdn.jsdelivr.net/npm/zxing-wasm@3.1.8/dist/reader/'+p:pr+p}})}catch(e){}
+}
+function h5Formats(){
+  if(!window.Html5QrcodeSupportedFormats)return undefined;
+  const F=Html5QrcodeSupportedFormats;
+  return [F.EAN_13,F.EAN_8,F.UPC_A,F.UPC_E,F.CODE_128,F.CODE_39,F.CODE_93,F.ITF,F.CODABAR,F.QR_CODE,F.DATA_MATRIX].filter(v=>v!==undefined);
+}
+async function scan(cb,keep){
+  fcb=cb;await stopCamera();
+  $('#scan').style.display='flex';$('#scanmsg').textContent='وجّه الكاميرا نحو الباركود';
+  if(!window.Html5Qrcode){$('#scanmsg').textContent='الكاميرا المباشرة غير متاحة — استخدم التقاط أو رفع صورة بالأسفل';return}
+  const cur=new Html5Qrcode('reader',{formatsToSupport:h5Formats(),experimentalFeatures:{useBarCodeDetectorIfSupported:true},verbose:false});
+  sc=cur;
+  cur.start({facingMode:'environment'},{
+    fps:12,
+    qrbox:(w,h)=>({width:Math.max(120,Math.floor(w*0.85)),height:Math.max(80,Math.floor(Math.min(h*0.5,w*0.45)))}),
+    videoConstraints:{facingMode:'environment',width:{ideal:1280},height:{ideal:720}}
+  },t=>{
+    if(sc!==cur)return;
+    const n=Date.now();if(keep&&n-last<1500)return;last=n;
+    if(!keep)stopScan();cb(t);
+  },()=>{}).then(()=>{
+    if(sc!==cur)cur.stop().then(()=>cur.clear()).catch(()=>{});
+  }).catch(()=>{
+    if(sc===cur)sc=null;
+    $('#scanmsg').textContent='الكاميرا المباشرة غير متاحة هنا. استخدم التقاط صورة أو رفع صورة بالأسفل، أو اكتب الباركود يدويًا';
+  });
+}
+async function loadBitmapOrImg(file){
+  if(window.createImageBitmap){
+    try{return await createImageBitmap(file,{imageOrientation:'from-image'})}catch(e){}
+    try{return await createImageBitmap(file)}catch(e){}
+  }
+  const u=URL.createObjectURL(file);
+  try{
+    return await new Promise((res,rej)=>{const im=new Image();im.onload=()=>res(im);im.onerror=rej;im.src=u});
+  }finally{setTimeout(()=>URL.revokeObjectURL(u),5000)}
+}
+function makeCanvas(src,maxDim){
+  const sw=src.naturalWidth||src.width,sh=src.naturalHeight||src.height;
+  const k=maxDim?Math.min(1,maxDim/Math.max(sw,sh)):1;
+  const c=document.createElement('canvas');c.width=Math.max(1,Math.round(sw*k));c.height=Math.max(1,Math.round(sh*k));
+  const ctx=c.getContext('2d',{willReadFrequently:true});
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);
+  ctx.drawImage(src,0,0,c.width,c.height);
+  return c;
+}
+function cropSrc(src,rx,ry,rw,rh,maxDim){
+  const W=src.naturalWidth||src.width,H=src.naturalHeight||src.height;
+  const sx=Math.round(W*rx),sy=Math.round(H*ry);
+  const sw=Math.max(1,Math.round(W*rw)),sh=Math.max(1,Math.round(H*rh));
+  const k=maxDim?Math.min(1,maxDim/Math.max(sw,sh)):1;
+  const out=document.createElement('canvas');
+  out.width=Math.max(1,Math.round(sw*k));out.height=Math.max(1,Math.round(sh*k));
+  const ctx=out.getContext('2d',{willReadFrequently:true});
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,out.width,out.height);
+  ctx.drawImage(src,sx,sy,sw,sh,0,0,out.width,out.height);
+  return out;
+}
+function rotCanvas(c,deg){
+  if(!deg)return c;
+  const rad=deg*Math.PI/180,cos=Math.abs(Math.cos(rad)),sin=Math.abs(Math.sin(rad));
+  const out=document.createElement('canvas');
+  out.width=Math.max(1,Math.ceil(c.width*cos+c.height*sin));
+  out.height=Math.max(1,Math.ceil(c.width*sin+c.height*cos));
+  const ctx=out.getContext('2d',{willReadFrequently:true});
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,out.width,out.height);
+  ctx.translate(out.width/2,out.height/2);ctx.rotate(rad);
+  ctx.drawImage(c,-c.width/2,-c.height/2);
+  return out;
+}
+function enhanceCanvas(c){
+  const out=document.createElement('canvas');out.width=c.width;out.height=c.height;
+  const ctx=out.getContext('2d',{willReadFrequently:true});ctx.drawImage(c,0,0);
+  const img=ctx.getImageData(0,0,out.width,out.height),d=img.data,n=d.length;
+  const hist=new Uint32Array(256),lum=new Uint8Array(n>>2);
+  for(let i=0,j=0;i<n;i+=4,j++){const v=(77*d[i]+150*d[i+1]+29*d[i+2])>>8;lum[j]=v;hist[v]++}
+  const cut=Math.max(1,Math.floor(lum.length*0.02));
+  let lo=0,hi=255,acc=0;
+  for(let i=0;i<256;i++){acc+=hist[i];if(acc>=cut){lo=i;break}}
+  acc=0;
+  for(let i=255;i>=0;i--){acc+=hist[i];if(acc>=cut){hi=i;break}}
+  const span=Math.max(16,hi-lo);
+  for(let i=0,j=0;i<n;i+=4,j++){
+    let v=Math.round((lum[j]-lo)*255/span);
+    if(v<0)v=0;else if(v>255)v=255;
+    d[i]=d[i+1]=d[i+2]=v;d[i+3]=255;
+  }
+  ctx.putImageData(img,0,0);
+  return out;
+}
+async function getBD(){
+  if(bdTried)return bdInst;bdTried=true;
+  if(!('BarcodeDetector' in window))return null;
+  const want=['ean_13','ean_8','upc_a','upc_e','code_128','code_39','code_93','itf','codabar','qr_code','data_matrix','aztec','pdf417'];
+  try{
+    const sup=BarcodeDetector.getSupportedFormats?await BarcodeDetector.getSupportedFormats():[];
+    const fmts=want.filter(v=>sup.includes(v));
+    bdInst=fmts.length?new BarcodeDetector({formats:fmts}):new BarcodeDetector();
+  }catch(e){try{bdInst=new BarcodeDetector()}catch(e2){bdInst=null}}
+  return bdInst;
+}
+async function bdTry(src){
+  const bd=await getBD();if(!bd)return null;
+  try{const r=await bd.detect(src);if(r&&r.length&&r[0].rawValue)return r[0].rawValue}catch(e){}
+  return null;
+}
+async function zwTry(src,opts){
+  if(!window.ZXingWASM||!ZXingWASM.readBarcodes)return null;
+  try{
+    let inp=src;
+    if(src instanceof HTMLCanvasElement)inp=src.getContext('2d',{willReadFrequently:true}).getImageData(0,0,src.width,src.height);
+    const res=await ZXingWASM.readBarcodes(inp,{tryHarder:true,tryRotate:true,tryInvert:true,tryDownscale:true,maxNumberOfSymbols:1,...opts});
+    if(zwState!=='ZWok')zwState='ZWok';
+    const hit=Array.isArray(res)&&res.find(x=>x&&x.text&&x.isValid!==false);
+    if(hit)return hit.text;
+  }catch(e){if(zwState==='ZW')zwState='ZWerr'}
+  return null;
+}
+function zxTry(c){
+  if(!window.ZXing||!ZXing.HTMLCanvasElementLuminanceSource)return null;
+  const hints=new Map();hints.set(ZXing.DecodeHintType.TRY_HARDER,true);
+  if(ZXing.DecodeHintType.ALSO_INVERTED!==undefined)hints.set(ZXing.DecodeHintType.ALSO_INVERTED,true);
+  const bins=[ZXing.HybridBinarizer,ZXing.GlobalHistogramBinarizer].filter(Boolean);
+  for(const rot of [0,90,180,270]){
+    const src=new ZXing.HTMLCanvasElementLuminanceSource(rotCanvas(c,rot));
+    for(const Bin of bins){
+      try{const r=new ZXing.MultiFormatReader();r.setHints(hints);const out=r.decode(new ZXing.BinaryBitmap(new Bin(src))).getText();if(out)return out}catch(e){}
+    }
+  }
+  return null;
+}
+async function h5Try(c){
+  if(!window.Html5Qrcode)return null;
+  try{
+    if(!h5File)h5File=new Html5Qrcode('rd2',{formatsToSupport:h5Formats(),experimentalFeatures:{useBarCodeDetectorIfSupported:false},verbose:false});
+    const blob=await new Promise(r=>c.toBlob(r,'image/png'));
+    if(!blob)return null;
+    return await h5File.scanFile(new File([blob],'a.png',{type:'image/png'}),false);
+  }catch(e){return null}
+}
+async function tryPair(c){
+  let t=await bdTry(c);if(t)return t;
+  t=await zwTry(c,{binarizer:'LocalAverage'});if(t)return t;
+  return await zwTry(c,{binarizer:'GlobalHistogram'});
+}
+async function decodeFile(file){
+  const src=await loadBitmapOrImg(file);
+  try{
+    const c18=makeCanvas(src,1800);
+    let t=await bdTry(c18);if(t)return t;
+    t=await zwTry(file);if(t)return t;
+    t=await zwTry(c18,{binarizer:'LocalAverage'});if(t)return t;
+    t=await zwTry(c18,{binarizer:'GlobalHistogram'});if(t)return t;
+
+    const cropC=cropSrc(src,0.175,0.175,0.65,0.65,1600);
+    const cropTgt=cropSrc(src,0.275,0.275,0.45,0.45,1600);
+    const cropW=cropSrc(src,0.08,0.275,0.84,0.45,1600);
+    const cropT=cropSrc(src,0.275,0.08,0.45,0.84,1600);
+    for(const cr of [cropC,cropTgt,cropW,cropT]){t=await tryPair(cr);if(t)return t}
+
+    const c12=makeCanvas(src,1280),ec12=enhanceCanvas(c12);
+    const ecC=enhanceCanvas(makeCanvas(cropC,1280)),ecTgt=enhanceCanvas(makeCanvas(cropTgt,1280)),ecW=enhanceCanvas(makeCanvas(cropW,1280));
+    for(const ec of [ecC,ecTgt,ecW,ec12]){t=await tryPair(ec);if(t)return t}
+
+    const cRotBase=makeCanvas(cropC,1100),ecRotBase=enhanceCanvas(cRotBase);
+    for(const deg of [-15,15,-30,30]){
+      t=await tryPair(rotCanvas(cRotBase,deg));if(t)return t;
+      t=await tryPair(rotCanvas(ecRotBase,deg));if(t)return t;
+    }
+
+    for(const zc of [cropC,ecC,cropW,ecW,c12,ec12,makeCanvas(src,800)]){
+      t=zxTry(zc);if(t)return t;
+    }
+    for(const deg of [-15,15]){
+      t=zxTry(rotCanvas(cRotBase,deg));if(t)return t;
+      t=zxTry(rotCanvas(ecRotBase,deg));if(t)return t;
+    }
+
+    t=await h5Try(c12);if(t)return t;
+    t=await h5Try(ecC);if(t)return t;
+    return null;
+  }finally{
+    if(src&&typeof src.close==='function')try{src.close()}catch(e){}
+  }
+}
+function fileScan(el){
+  const file=el.files[0];el.value='';if(!file)return;
+  $('#scan').style.display='flex';$('#scanmsg').textContent='جارٍ قراءة الصورة…';
+  setTimeout(()=>{
+    decodeFile(file).then(t=>{if(!t)throw 0;stopScan();if(fcb)fcb(t)}).catch(()=>{
+      const eng=[('BarcodeDetector' in window?'BD':'noBD'),window.ZXingWASM?zwState:'noZW',(window.ZXing?'ZX':'noZX'),(window.Html5Qrcode?'H5':'noH5')].join('/');
+      const noEngine=!('BarcodeDetector' in window)&&!window.ZXingWASM&&!window.ZXing&&!window.Html5Qrcode;
+      $('#scanmsg').textContent=(noEngine?'تعذر تحميل مكتبات القراءة — تأكد من الإنترنت أو افتح الملف بمتصفح Chrome/Safari':'ما قدرت أقرأ الباركود من الصورة، قرّب أكتر واجعل الباركود بالمنتصف مع إضاءة جيدة وأعد المحاولة')+' ['+eng+']';
+    });
+  },30);
+}
+async function stopCamera(){
+  if(sc){
+    const x=sc;sc=null;
+    try{if(x.getState&&x.getState()>1)await x.stop()}catch(e){}
+    try{await x.clear()}catch(e){}
+  }
+}
+function stopScan(){$('#scan').style.display='none';stopCamera()}
+
+function addCart(b){
+  const p=find(b);
+  if(!p){msg='باركود غير موجود: '+b;render();return}
+  const c=cart.find(x=>x.id===p.id);
+  if(c)c.q++;else cart.push({id:p.id,q:1});
+  msg='✓ '+p.name;render();
+}
+function manual(){const v=$('#bc').value.trim();if(v){$('#bc').value='';addCart(v)}}
+function qty(id,d){const c=cart.find(x=>x.id===id);if(!c)return;c.q+=d;if(c.q<1)cart=cart.filter(x=>x.id!==id);render()}
+async function checkout(){
+  if(!cart.length||busy)return;
+  for(const c of cart){const p=prod(c.id);if(!p||c.q>p.s){msg='الكمية أكبر من المتوفر في المحل: '+(p?p.name:'');render();return}}
+  busy=true;msg='';render();
+  try{
+    const r=await api('/api/sales',{method:'POST',body:{items:cart}});
+    S=r.state;cart=[];msg='تم البيع ✓ '+f(r.total)+' ل.س';
+  }catch(e){
+    msg=e.message;await loadState(true);
+  }finally{busy=false;render()}
+}
+function editP(id){edit=id?{...prod(id)}:{id:0,barcode:'',name:'',cost:'',price:'',s:0,w:0,min:3};confirmDel=false;msg='';render()}
+async function saveP(){
+  if(busy)return;
+  const g=i=>$('#'+i).value;
+  const o={barcode:g('fb').trim(),name:g('fn').trim(),cost:+g('fc')||0,price:+g('fp')||0,s:+g('fs')||0,w:+g('fw')||0,min:+g('fm')||0};
+  Object.assign(edit,o);
+  if(!o.barcode||!o.name){msg='الباركود والاسم مطلوبان';render();return}
+  busy=true;msg='';render();
+  try{
+    const url=edit.id?'/api/products/'+edit.id:'/api/products';
+    const r=await api(url,{method:edit.id?'PUT':'POST',body:o});
+    S=r.state;edit=null;confirmDel=false;msg='';
+  }catch(e){msg=e.message}finally{busy=false;render()}
+}
+let confirmDel=false;
+async function delP(){
+  if(busy||!edit||!edit.id)return;
+  if(!confirmDel){confirmDel=true;render();return}
+  busy=true;msg='';render();
+  try{
+    const r=await api('/api/products/'+edit.id,{method:'DELETE'});
+    S=r.state;confirmDel=false;edit=null;msg='';
+  }catch(e){msg=e.message}finally{busy=false;render()}
+}
+async function doTr(){
+  if(busy)return;
+  const id=+$('#tp').value,q=+$('#tq').value,dir=$('#td').value,p=prod(id);
+  tr={id:id||'',dir,q:q||1};
+  if(!p||!(q>0)){msg='اختر منتجًا وكمية صحيحة';render();return}
+  const from=dir==='ws'?'w':'s';
+  if(p[from]<q){msg='الكمية غير متوفرة في المصدر';render();return}
+  busy=true;msg='';render();
+  try{
+    const r=await api('/api/transfer',{method:'POST',body:{id,dir,q}});
+    S=r.state;tr={id:'',dir,q:1};msg='تم تحويل '+q+' من «'+r.name+'» ✓';
+  }catch(e){msg=e.message}finally{busy=false;render()}
+}
+async function setRate(v){
+  const r=+v;if(!(r>0)||busy)return;
+  busy=true;msg='';render();
+  try{
+    const res=await api('/api/rate',{method:'PUT',body:{rate:r}});
+    S=res.state;msg='تم تحديث سعر الصرف ✓';
+  }catch(e){msg=e.message}finally{busy=false;render()}
+}
+function goTab(t){tab=t;edit=null;msg='';confirmDel=false;render();refreshQuiet()}
+
+function view(){
+  if(!loaded)return '<div class="card mut" style="text-align:center">جارٍ تحميل البيانات من السيرفر…</div>';
+  if(netErr)return `<h2>تعذر الاتصال</h2><div class="card"><div class="bad">${esc(netErr)}</div><button class="p w" style="margin-top:10px" onclick="loadState(false)">🔄 إعادة المحاولة</button></div>`;
+  if(needAuth)return `<h2>تسجيل الدخول</h2><div class="card"><label>رمز الدخول</label><input id="pin" type="password" placeholder="أدخل رمز الدخول" onkeydown="if(event.key==='Enter')doLogin()">${msg?`<div class="bad" style="margin-top:8px">${esc(msg)}</div>`:''}<button class="p w" style="margin-top:12px" onclick="doLogin()" ${busy?'disabled':''}>دخول</button></div>`;
+  if(tab==='sell'){
+    const total=cart.reduce((a,c)=>a+c.q*(prod(c.id)?prod(c.id).price:0),0);
+    return `<div class="row sp"><h2>البيع</h2><button onclick="loadState(false)" ${busy?'disabled':''}>🔄</button></div>
+    <div class="card"><button class="p w" onclick="scan(addCart,true)">📷 مسح بالكاميرا</button>
+    <div class="g2" style="margin-top:8px"><label class="btn" for="sfCam" onclick="fcb=addCart">📸 التقاط صورة</label><label class="btn" for="sfFile" onclick="fcb=addCart">🖼️ رفع صورة</label></div>
+    <div class="row" style="margin-top:8px"><input id="bc" placeholder="أو اكتب الباركود" inputmode="numeric" onkeydown="if(event.key==='Enter')manual()"><button onclick="manual()">إضافة</button></div>
+    ${msg?`<div class="mut" style="margin-top:8px">${esc(msg)}</div>`:''}</div>
+    ${cart.map(c=>{const p=prod(c.id);if(!p)return '';return `<div class="card"><div class="row sp"><b>${esc(p.name)}</b><span>${f(c.q*p.price)} ل.س</span></div>
+    <div class="row sp"><span class="mut">${f(p.price)} × ${c.q} · متوفر بالمحل: ${p.s}</span><span class="row q"><button onclick="qty(${p.id},-1)">−</button><b>${c.q}</b><button onclick="qty(${p.id},1)">+</button></span></div>
+    ${c.q>p.s?`<div class="bad mut">الكمية أكبر من المتوفر</div>`:''}</div>`}).join('')||'<div class="mut">امسح منتجًا لبدء الفاتورة</div>'}
+    ${cart.length?`<div class="card row sp"><b>الإجمالي</b><b>${f(total)} ل.س</b></div><button class="p w" onclick="checkout()" ${busy?'disabled':''}>${busy?'جارٍ الحفظ…':'إتمام البيع'}</button>`:''}`;
+  }
+  if(tab==='inv'){
+    if(edit){const e=edit;return `<h2>${e.id?'تعديل منتج':'منتج جديد'}</h2><div class="card">
+    <label>الباركود</label><div class="row"><input id="fb" value="${esc(e.barcode)}"><button onclick="scan(b=>{$('#fb').value=b;if(edit)edit.barcode=b})">📷</button><label class="btn" for="sfFile" onclick="fcb=b=>{$('#fb').value=b;if(edit)edit.barcode=b}" title="رفع صورة باركود">🖼️</label></div>
+    <label>اسم المنتج</label><input id="fn" value="${esc(e.name)}">
+    <div class="g2"><div><label>رأس المال ($)</label><input id="fc" type="number" step="any" value="${e.cost}"></div><div><label>سعر البيع (ل.س)</label><input id="fp" type="number" step="any" value="${e.price}"></div>
+    <div><label>كمية المحل</label><input id="fs" type="number" value="${e.s}"></div><div><label>كمية المستودع</label><input id="fw" type="number" value="${e.w}"></div></div>
+    <label>تنبيه عند أقل من (كمية المحل)</label><input id="fm" type="number" value="${e.min}">
+    ${msg?`<div class="bad" style="margin-top:8px">${esc(msg)}</div>`:''}
+    <div class="row" style="margin-top:12px"><button class="p" style="flex:1" onclick="saveP()" ${busy?'disabled':''}>${busy?'جارٍ الحفظ…':'حفظ'}</button><button onclick="edit=null;confirmDel=false;msg='';render()" ${busy?'disabled':''}>إلغاء</button>${e.id?`<button class="bad" onclick="delP()" ${busy?'disabled':''}>${confirmDel?'تأكيد الحذف':'حذف'}</button>`:''}</div></div>`}
+    return `<div class="row sp"><h2>المخزون</h2><div class="row"><button onclick="loadState(false)" ${busy?'disabled':''}>🔄</button><button class="p" onclick="editP(0)">+ منتج</button></div></div>
+    <div class="card">
+      <input id="invSearch" value="${esc(invQ)}" placeholder="🔍 ابحث باسم المنتج أو الباركود…" oninput="setInvQuery(this.value)">
+      <div class="row" style="margin-top:8px;flex-wrap:wrap">
+        <button class="${invFilter==='all'?'p':''}" style="padding:6px 10px;font-size:13px" onclick="setInvFilter('all')">الكل (${S.products.length})</button>
+        <button class="${invFilter==='low'?'p':''}" style="padding:6px 10px;font-size:13px" onclick="setInvFilter('low')">ناقص (${S.products.filter(p=>p.s<=p.min).length})</button>
+        <button class="${invFilter==='wh'?'p':''}" style="padding:6px 10px;font-size:13px" onclick="setInvFilter('wh')">بالمستودع (${S.products.filter(p=>p.w>0).length})</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="row sp"><b>📋 قائمة جرد وتصدير</b></div>
+      <div class="row" style="margin-top:8px">
+        <select style="flex:1" onchange="expScope=this.value;updateExportLinks()">
+          <option value="warehouse" ${expScope==='warehouse'?'selected':''}>جرد المستودع فقط</option>
+          <option value="shop" ${expScope==='shop'?'selected':''}>جرد المحل فقط</option>
+          <option value="all" ${expScope==='all'?'selected':''}>جرد شامل (المحل + المستودع)</option>
+        </select>
+        <label class="row" style="margin:0;white-space:nowrap;font-size:13px;color:var(--tx);cursor:pointer"><input type="checkbox" style="width:auto" ${expLow?'checked':''} onchange="expLow=this.checked;updateExportLinks()"> النواقص فقط</label>
+      </div>
+      <div class="g2" style="margin-top:8px">
+        <a id="expCsv" class="btn p" href="${exportUrl('csv')}" download>📊 Excel (CSV)</a>
+        <a id="expPrint" class="btn" href="${exportUrl('print')}" target="_blank">🖨️ طباعة / PDF</a>
+      </div>
+    </div>
+    <div id="invList">${invCardsHtml()}</div>`;
+  }
+  if(tab==='tr'){
+    const trList=Array.isArray(S.transfers)?S.transfers:[];
+    return `<div class="row sp"><h2>تحويل بين المستودع والمحل</h2><button onclick="loadState(false)" ${busy?'disabled':''}>🔄</button></div><div class="card">
+    <label>المنتج</label><select id="tp"><option value="">اختر…</option>${S.products.map(p=>`<option value="${p.id}" ${tr.id===p.id?'selected':''}>${esc(p.name)} (محل ${p.s} / مستودع ${p.w})</option>`).join('')}</select>
+    <label>الاتجاه</label><select id="td"><option value="ws" ${tr.dir==='ws'?'selected':''}>من المستودع إلى المحل</option><option value="sw" ${tr.dir==='sw'?'selected':''}>من المحل إلى المستودع</option></select>
+    <label>الكمية</label><input id="tq" type="number" min="1" value="${tr.q}">
+    ${msg?`<div class="mut" style="margin-top:8px">${esc(msg)}</div>`:''}
+    <button class="p w" style="margin-top:12px" onclick="doTr()" ${busy?'disabled':''}>${busy?'جارٍ التحويل…':'تحويل'}</button></div>
+    <div class="card"><b>آخر التحويلات</b>${trList.slice(0,10).map(x=>`<div class="row sp mut" style="margin-top:4px"><span>${esc(x.name)} · <b>${x.q}</b> (${x.dir==='ws'?'مستودع ← محل':'محل ← مستودع'})</span><span>${new Date(x.t).toLocaleString('en-GB',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit'})}</span></div>`).join('')||'<div class="mut" style="margin-top:4px">لا توجد تحويلات بعد</div>'}</div>`;
+  }
+  const d0=new Date();d0.setHours(0,0,0,0);
+  const td=S.sales.filter(s=>s.t>=d0.getTime()),rev=td.reduce((a,s)=>a+s.total,0),pr=td.reduce((a,s)=>a+s.profit,0);
+  const low=S.products.filter(p=>p.s<=p.min);
+  const shopQty=S.products.reduce((a,p)=>a+p.s,0),whQty=S.products.reduce((a,p)=>a+p.w,0);
+  const shopUsd=S.products.reduce((a,p)=>a+p.s*p.cost,0),whUsd=S.products.reduce((a,p)=>a+p.w*p.cost,0);
+  const totalSaleVal=S.products.reduce((a,p)=>a+(p.s+p.w)*p.price,0);
+  const meta=S.meta||{};
+  const lastBk=meta.lastBackupAt?new Date(meta.lastBackupAt).toLocaleString('en-GB',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit'}):'لا يوجد بعد';
+  const oldItems=legacyData();
+  return `<div class="row sp"><h2>التقارير</h2><button onclick="loadState(false)" ${busy?'disabled':''}>🔄</button></div>
+  <div class="card"><label>سعر الصرف (ل.س لكل 1$)</label><input type="number" step="any" value="${S.rate}" onchange="setRate(this.value)">
+  <div class="mut" style="margin-top:6px">يؤثر على تكلفة المنتجات وأرباحها. حدّثه عند تغير السعر.</div>${msg?`<div class="ok" style="margin-top:6px">${esc(msg)}</div>`:''}</div>
+  <div class="g2"><div class="card"><div class="mut">مبيعات اليوم</div><b>${f(rev)} ل.س</b><div class="mut">${td.length} فاتورة</div></div>
+  <div class="card"><div class="mut">ربح اليوم</div><b class="${pr>=0?'ok':'bad'}">${f(pr)} ل.س</b><div class="mut">حسب سعر الصرف وقت البيع</div></div></div>
+  <div class="g2"><div class="card"><div class="mut">رأس مال المحل (${shopQty} قطعة)</div><b>$${f2(shopUsd)}</b><div class="mut">${f(shopUsd*S.rate)} ل.س</div></div>
+  <div class="card"><div class="mut">رأس مال المستودع (${whQty} قطعة)</div><b>$${f2(whUsd)}</b><div class="mut">${f(whUsd*S.rate)} ل.س</div></div></div>
+  <div class="card row sp"><div><div class="mut">إجمالي رأس المال الكلي</div><b>$${f2(shopUsd+whUsd)} (${f((shopUsd+whUsd)*S.rate)} ل.س)</b></div><div style="text-align:end"><div class="mut">قيمة البيع الكلية</div><b>${f(totalSaleVal)} ل.س</b></div></div>
+  <div class="card"><b>قوائم الجرد السريعة</b><div class="g2" style="margin-top:8px"><a class="btn" href="/api/inventory/export?scope=warehouse&format=print" target="_blank">🖨️ جرد المستودع</a><a class="btn" href="/api/inventory/export?scope=shop&format=print" target="_blank">🖨️ جرد المحل</a><a class="btn p" href="/api/inventory/export?scope=warehouse&format=csv" download>📊 Excel المستودع</a><a class="btn p" href="/api/inventory/export?scope=all&format=csv" download>📊 Excel شامل</a></div></div>
+  <div class="card"><b>منتجات ناقصة بالمحل (${low.length})</b>${low.map(p=>`<div class="mut">${esc(p.name)} — محل ${p.s} · مستودع ${p.w}</div>`).join('')||'<div class="mut">لا يوجد</div>'}</div>
+  <div class="card"><b>آخر المبيعات</b>${S.sales.slice(0,8).map(s=>`<div class="row sp mut"><span>${new Date(s.t).toLocaleString('en-GB',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit'})} · ${s.items.reduce((a,i)=>a+i.q,0)} قطعة</span><span>${f(s.total)}</span></div>`).join('')||'<div class="mut">لا توجد مبيعات بعد</div>'}</div>
+  <div class="card"><b>النسخ الاحتياطي (SQLite)</b><div class="mut" style="margin:6px 0">النسخ المحفوظة على السيرفر: ${meta.backupCount||0} · آخر نسخة: ${lastBk}</div><div class="g2"><a class="btn p" href="/api/backup" download>💾 تنزيل نسخة</a><button onclick="backupNow()" ${busy?'disabled':''}>📦 حفظ نسخة الآن</button></div></div>
+  ${oldItems.length?`<div class="card"><b>بيانات محفوظة سابقًا في المتصفح</b><div class="mut" style="margin:6px 0">وُجد ${oldItems.length} منتج محفوظ محليًا قبل الربط بالسيرفر.</div><button class="w" onclick="importLegacy()" ${busy?'disabled':''}>📤 استيراد إلى قاعدة البيانات</button></div>`:''}
+  ${meta.authRequired?`<button class="w bad" onclick="doLogout()">🔒 تسجيل الخروج</button>`:''}`;
+}
+function render(){
+  $('#m').innerHTML=view();
+  $('#nav').style.display=(needAuth||netErr||!loaded)?'none':'flex';
+  $('#nav').innerHTML=tabs.map(t=>`<button class="${tab===t[0]?'on':''}" onclick="goTab('${t[0]}')">${t[1]}</button>`).join('');
+}
+window.addEventListener('focus',refreshQuiet);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refreshQuiet()});
+render();
+loadState(false);
+</script>
+</body>
+</html>

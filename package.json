@@ -1,0 +1,12 @@
+{
+  "name": "shop-inventory",
+  "version": "1.0.0",
+  "description": "تطبيق إدارة مخزون المحل والمستودع مع خادم Node.js وقاعدة بيانات SQLite",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  }
+}
